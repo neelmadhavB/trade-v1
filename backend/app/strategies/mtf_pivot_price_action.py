@@ -1,17 +1,25 @@
-import numpy as np
 import pandas as pd
 from app.strategies.base import BaseStrategy
 
+def _htf_levels(df: pd.DataFrame, rule: str, fallback_bars: int) -> tuple[pd.Series, pd.Series]:
+    if 'timestamp' in df.columns:
+        ts = pd.to_datetime(df['timestamp'])
+        tmp = df.assign(_ts=ts).set_index('_ts')
+        agg = tmp.resample(rule).agg({'high': 'max', 'low': 'min'}).dropna().shift(1)
+        if len(agg) >= 2:
+            hi = agg['high'].reindex(ts, method='ffill').to_numpy()
+            lo = agg['low'].reindex(ts, method='ffill').to_numpy()
+            return pd.Series(hi, index=df.index), pd.Series(lo, index=df.index)
+    w = min(fallback_bars, max(5, len(df) // 3))
+    return df['high'].rolling(w).max().shift(1), df['low'].rolling(w).min().shift(1)
+
 class MTFPivotPriceActionStrategy(BaseStrategy):
     name = 'mtf_pivot_price_action'
-    default_params = {'daily_bars': 26, 'weekly_bars': 130, 'wick_ratio': 2.0, 'body_ratio': 0.55}
+    default_params = {'wick_ratio': 2.0, 'body_ratio': 0.55}
 
     def generate_signals(self, df: pd.DataFrame) -> pd.Series:
-        d_win = min(int(self.params['daily_bars']), max(5, len(df) // 3))
-        w_win = min(int(self.params['weekly_bars']), max(10, len(df) // 2))
-        d_res = df['high'].rolling(d_win).max().shift(1)
-        w_res = df['high'].rolling(w_win).max().shift(1)
-        d_sup = df['low'].rolling(d_win).min().shift(1)
+        d_res, d_sup = _htf_levels(df, '1D', 26)
+        w_res, _ = _htf_levels(df, '1W', 130)
         rng = (df['high'] - df['low']).replace(0, 1e-9)
         body = (df['close'] - df['open']).abs()
         upper_wick = df['high'] - df[['open', 'close']].max(axis=1)
