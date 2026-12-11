@@ -10,7 +10,7 @@ from app.services.backtest_service import BacktestService
 from app.services.market_data_service import MarketDataService
 from app.services.strategy_runner import StrategyRunnerService
 from app.strategies.registry import STRATEGY_REGISTRY, get_strategy
-from shared.constants import CRYPTO_PAIRS, NSE_INDEXES
+from app.api.market import get_symbols
 
 router = APIRouter(prefix='/api/strategies', tags=['Strategies & Backtests'])
 
@@ -83,7 +83,7 @@ async def run_tournament(payload: DetailedBacktestReq, db: AsyncSession = Depend
 @router.get('/scanner')
 async def scan_market(market: str = 'NSE', timeframe: str = '15m', strategy_type: str = 'emac_atv_psar', auto_sync: bool = True, db: AsyncSession = Depends(get_db)):
     m_repo, m_svc, strat = MarketRepository(db), MarketDataService(db), get_strategy(strategy_type)
-    syms = list(NSE_INDEXES.keys()) if market == 'NSE' else list(CRYPTO_PAIRS.keys())
+    sym_map = await get_symbols(); syms = sym_map['nse_indexes'] if market == 'NSE' else sym_map['crypto_pairs']
     hits = []
     for sym in syms:
         candles = await m_repo.get_candles(sym, timeframe, limit=250)
