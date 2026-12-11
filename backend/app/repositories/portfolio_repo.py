@@ -22,9 +22,9 @@ class PortfolioRepository:
         return await self.list_portfolios()
 
     async def list_portfolios(self) -> list[Portfolio]:
-        stmt = select(Portfolio).options(selectinload(Portfolio.positions)).order_by(Portfolio.id)
+        stmt = select(Portfolio).options(selectinload(Portfolio.positions)).execution_options(populate_existing=True).order_by(Portfolio.id)
         return list((await self.db.execute(stmt)).scalars().all())
 
     async def get_portfolio(self, portfolio_id: int) -> Portfolio | None:
-        stmt = select(Portfolio).options(selectinload(Portfolio.positions)).where(Portfolio.id == portfolio_id)
+        stmt = select(Portfolio).options(selectinload(Portfolio.positions)).execution_options(populate_existing=True).where(Portfolio.id == portfolio_id)
         return (await self.db.execute(stmt)).scalar_one_or_none()
