@@ -1,143 +1,131 @@
-# Auto Paper Trader — External Setup, Tools & Deployment Guide
+# Auto Paper Trader — Complete Account Registration, API Keys & $0 Deployment Guide
 
-This guide walks you through every external tool, account registration, API key/credential setup, and cloud hosting option required to build, run, and deploy **Auto Paper Trader**.
+This guide lists every website to register on, exact URLs to generate API keys/tokens, local security rules, and step-by-step instructions to deploy **Auto Paper Trader** at **$0/month permanently**.
 
-> **Security Rule:** Never commit `keys.txt` or `.env` to GitHub. Keep `keys.txt` strictly on your local machine (or encrypted password manager) and load all secrets into your app via `.env` and `shared/constants/keys.py`.
-
----
-
-## 1. Local Workspace & GitHub Repository Setup
-
-### 1.1 Folder Structure & Git Initialization
-1. Create the root `auto-paper-trader/` folder and subdirectories (`ui/`, `backend/`, `jobs/`, `shared/constants/`, `data/reports/`, `docs/`, `docker/`, `scripts/`, `infra/`).
-2. Place `auto_paper_project_plan.md`, `instructions.md`, `README.md`, and `GUIDE.md` in the root folder.
-3. Add `keys.txt` and `.env` to your `.gitignore` file immediately so credentials are never tracked by Git:
-   ```text
-   .env
-   keys.txt
-   .venv/
-   __pycache__/
-   *.py[cod]
-   node_modules/
-   ui/dist/
-   data/reports/*.xlsx
-   data/*.db
-   ```
-
-### 1.2 Connect VS Code to GitHub (GUI Method)
-1. Press `Ctrl + Shift + P` in VS Code and run **`Git: Set User Name`** → enter your GitHub display name.
-2. Press `Ctrl + Shift + P` and run **`Git: Set User Email`** → enter your GitHub account email.
-3. Open **Source Control** (`Ctrl + Shift + G`) and click **Publish to GitHub**.
-4. Authorize VS Code in your browser, select **Publish to GitHub private repository**, and confirm only safe documentation/config files are checked before clicking **OK**.
+> **Security Rule:** Never commit `keys.txt`, `.env`, `backups/`, or Google Service Account JSON files to GitHub. Keep `keys.txt` locally on your machine and load variables via `shared/constants/keys.py` or your cloud dashboard's Environment Variables panel.
 
 ---
 
-## 2. VS Code & CodeGPT Extension Setup
+## 1. Master Directory of Websites to Register & Get Keys
 
-### 2.1 Install & Configure CodeGPT
-1. Open VS Code **Extensions** (`Ctrl + Shift + X`), search for **CodeGPT** (by Daniel San), and click **Install**.
-2. Click the **CodeGPT icon** in the left Activity Bar.
-3. Choose your AI Provider (e.g., OpenAI, Anthropic, Google Gemini, OpenRouter, or Groq):
-   - **Google Gemini (Free / Paid API Key):** Visit [Google AI Studio](https://aistudio.google.com/apikey) → click **Create API key** → copy the key.
-   - **OpenAI:** Visit [OpenAI Platform API Keys](https://platform.openai.com/api-keys) → **Create new secret key**.
-   - **Anthropic:** Visit [Anthropic Console](https://console.anthropic.com/settings/keys) → **Create Key**.
-4. Paste your chosen LLM API key into CodeGPT's **API Key** settings box and select a strong coding model (e.g., `gemini-2.5-pro`, `claude-3-7-sonnet`, or `gpt-4o`).
-5. Save the key inside `keys.txt` under `CODEGPT_LLM_API_KEY`.
+Create free accounts at the portals below (none require paid subscriptions for the free tiers used in this architecture):
 
-### 2.2 How to Execute `instructions.md`
-1. Open CodeGPT in **Agent / Composer** mode so it can create files and execute terminal verification commands.
-2. Copy **Step 1** from `instructions.md` and paste it into CodeGPT.
-3. Wait until CodeGPT completes the **Mandatory Verification Gate** at the bottom of Step 1.
-4. Commit your progress in VS Code Source Control (`feat: complete step 1`) before pasting **Step 2**.
-
----
-
-## 3. Database Setup (Free Cloud PostgreSQL — Choose One)
-
-**PostgreSQL is the single source of truth.** Choose **Neon** (recommended for 1 GB storage + instant auto-wake) or **Supabase** (500 MB storage, pauses after 7 days of inactivity).
-
-### Option A: Neon PostgreSQL (Recommended — 1 GB Free, No Credit Card)
-1. Go to [neon.tech](https://neon.tech) and click **Sign Up** (sign in with GitHub).
-2. Click **Create a project**:
-   - **Project Name:** `auto-paper-trader`
-   - **Region:** `Asia Pacific (Singapore)` (`aws-ap-southeast-1`) for low latency from India.
-3. On the project dashboard, locate the **Connection Details** widget, switch the driver dropdown to **Connection string**, and copy the URI:
-   ```text
-   postgresql://neondb_owner:password@ep-xxxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
-   ```
-4. Convert the prefix for Python SQLAlchemy Async (`asyncpg`) by replacing `postgresql://` with `postgresql+asyncpg://` and `?sslmode=require` with `?ssl=require`:
-   ```text
-   postgresql+asyncpg://neondb_owner:password@ep-xxxx.ap-southeast-1.aws.neon.tech/neondb?ssl=require
-   ```
-5. Save this URI into `keys.txt` and `.env` as `DATABASE_URL`.
-
-### Option B: Supabase PostgreSQL (500 MB Free, Mumbai Region)
-1. Go to [supabase.com](https://supabase.com) and sign in with GitHub.
-2. Click **New Project**:
-   - **Name:** `auto-paper-trader`
-   - **Database Password:** Generate a strong password and save it in `keys.txt`.
-   - **Region:** `South Asia (Mumbai)` (`ap-south-1`).
-3. Navigate to **Project Settings (Gear Icon) → Database → Connection string → URI**.
-4. Select **Session mode (Port 5432)**, copy the string, and replace `postgresql://` with `postgresql+asyncpg://`:
-   ```text
-   postgresql+asyncpg://postgres.[project-ref]:[password]@aws-0-ap-south-1.pooler.supabase.com:5432/postgres
-   ```
-5. Save this URI into `keys.txt` and `.env` as `DATABASE_URL`.
-
----
-
-## 4. Market Data Providers (No Paid API Keys Needed)
-
-All primary market data feeds configured in this architecture use free public endpoints—no paid market data subscriptions are required:
-
-| Market | Library / Provider | Registration / Key Required? | Notes |
+| Service | Purpose in Architecture | Registration / Dashboard URL | Keys / Values to Copy |
 | :--- | :--- | :--- | :--- |
-| **NSE Daily (`1d`+)** | `nselib` → `nsepython` | **None** (Public NSE endpoints) | Automatic fallback chain in `market_data_service.py` |
-| **NSE Intraday (`15m`–`4h`)** | `yfinance` | **None** (Public Yahoo Finance) | Uses `.NS` suffix (`RELIANCE.NS`) & `^NSEI` index map |
-| **Crypto (`15m`–`3d`)** | `ccxt` (`binance`) | **None** for public OHLCV candles | Optional `BINANCE_API_KEY` only if adding private endpoints later |
+| **1. GitHub** | Source code repository & CI/CD trigger for Render & Cloudflare | https://github.com/signup · Tokens: https://github.com/settings/tokens | `GITHUB_USERNAME`, `GITHUB_REPO_URL`, `GITHUB_PAT_TOKEN` |
+| **2. Turso** | Primary cloud libSQL database (5 GB Free, no sleep) | https://turso.tech · Dashboard: https://app.turso.tech | `DATABASE_URL` (`libsql://...`), `TURSO_AUTH_TOKEN` |
+| **3. Render** | Backend FastAPI hosting (750 free hrs/mo, no credit card) | https://dashboard.render.com/register | Deploy URL (`https://<app>.onrender.com`), `CRON_SECRET` |
+| **4. cron-job.org** | External 15-minute bar-aligned scheduler (`POST /api/cron/tick`) | https://console.cron-job.org/signup | No external key needed; sends your `CRON_SECRET` in `X-Cron-Secret` header |
+| **5. Cloudflare** | Frontend hosting (**Cloudflare Pages**) + 10-yr cold Parquet archive (**R2**) | https://dash.cloudflare.com/sign-up | `CF_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` |
+| **6. Google Cloud Console** | Google Drive API Service Account for two-stream daily backups | https://console.cloud.google.com · Credentials: https://console.cloud.google.com/apis/credentials | `GOOGLE_DRIVE_CREDENTIALS_JSON`, `GOOGLE_DRIVE_MARKET_FOLDER_ID`, `GOOGLE_DRIVE_LEDGER_FOLDER_ID` |
+| **7. Google Drive** | Off-site storage folders for Market Data & User Paper-Trade Ledgers | https://drive.google.com | Folder IDs from browser URL (`/folders/<FOLDER_ID>`) |
+| **8. Google AI Studio** *(Optional Dev)* | Free/paid Gemini API key for CodeGPT coding assistant in VS Code | https://aistudio.google.com/apikey | `CODEGPT_LLM_API_KEY` |
 
 ---
 
-## 5. JWT Secret & App Security Keys
+## 2. Step-by-Step Credential Setup Instructions
 
-Generate a cryptographically secure `SECRET_KEY` for signing JWT login tokens (`ADMIN`, `TRADER`, `VIEWER` roles):
+### 2.1 Local Workspace & `.gitignore` Protection
+Ensure your root `.gitignore` includes:
+```text
+.env
+keys.txt
+backups/
+backend/backups/
+.venv/
+__pycache__/
+*.py[cod]
+node_modules/
+ui/dist/
+data/*.db
+```
 
-1. Open your VS Code PowerShell terminal and run:
-   ```powershell
-   python -c "import secrets; print(secrets.token_hex(32))"
-   ```
-2. Copy the 64-character output string into `keys.txt` and `.env` under `JWT_SECRET_KEY`.
+### 2.2 Turso Database Setup (5 GB Free Tier)
+1. Sign up at https://app.turso.tech using your GitHub account.
+2. Click **Create Database**:
+   - **Name:** `neel-paper-trader`
+   - **Region:** Choose the nearest Asia region (e.g., `ap-south` Mumbai or `ap-southeast` Singapore).
+3. Copy the **Database URL** (starts with `libsql://neel-paper-trader-<org>.turso.io`) and save it as `DATABASE_URL`.
+4. Click **Create Token** -> select **Read & Write** (No expiration) -> copy the JWT string and save it as `TURSO_AUTH_TOKEN`.
+
+### 2.3 Google Drive Two-Stream Backup Setup
+1. **Create Two Folders in Google Drive** (https://drive.google.com):
+   - Create folder `NeelTrader_Market_Data` -> open it and copy the ID after `/folders/` in the URL -> save as `GOOGLE_DRIVE_MARKET_FOLDER_ID`.
+   - Create folder `NeelTrader_User_Ledger` -> open it and copy the ID after `/folders/` in the URL -> save as `GOOGLE_DRIVE_LEDGER_FOLDER_ID`.
+2. **Create a Google Cloud Service Account:**
+   - Open https://console.cloud.google.com and create a project (e.g., `neel-trader-backups`).
+   - Go to **APIs & Services -> Library** (https://console.cloud.google.com/apis/library), search for **Google Drive API**, and click **Enable**.
+   - Go to **APIs & Services -> Credentials** (https://console.cloud.google.com/apis/credentials) -> **Create Credentials -> Service Account** (e.g., `paper-trader-backup-bot`).
+   - Open the newly created Service Account -> **Keys** tab -> **Add Key -> Create new key -> JSON** -> download the `.json` file.
+   - Copy the service account email (`...@...iam.gserviceaccount.com`) from that JSON file.
+3. **Share Both Drive Folders with the Service Account:**
+   - In Google Drive, right-click `NeelTrader_Market_Data` -> **Share** -> paste the service account email -> set role to **Editor** -> click **Share**.
+   - Repeat for `NeelTrader_User_Ledger`.
+4. **Store Credentials:**
+   - Minify the downloaded JSON into a single line and save it in `keys.txt` / Render Env Vars as `GOOGLE_DRIVE_CREDENTIALS_JSON`.
+
+### 2.4 Cloudflare Pages (Frontend) & Cloudflare R2 (10-Year Cold Archive)
+1. Log in at https://dash.cloudflare.com.
+2. **Frontend (Cloudflare Pages):**
+   - Go to **Workers & Pages -> Create -> Pages -> Connect to Git** -> select your repository.
+   - Set **Root directory:** `ui`, **Build command:** `npm run build`, **Build output directory:** `dist`.
+   - Add Environment Variable `VITE_API_URL` pointing to your Render backend URL (`https://neel-auto-paper-trader-api.onrender.com`).
+3. **Cold Parquet Archive (Cloudflare R2 — 10 GB Free):**
+   - Go to **R2 Object Storage -> Create bucket** -> name it `neel-trader-cold-parquet`.
+   - Go to **Manage R2 API Tokens -> Create API token** (Object Read & Write) -> copy `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and your S3 endpoint (`https://<ACCOUNT_ID>.r2.cloudflarestorage.com`).
+
+### 2.5 Generate Local Security Secrets (`JWT_SECRET_KEY` & `CRON_SECRET`)
+Run this in PowerShell to generate two 64-character random hex secrets:
+```powershell
+python -c "import secrets; print('JWT_SECRET_KEY=' + secrets.token_hex(32)); print('CRON_SECRET=' + secrets.token_hex(32))"
+```
+Save both values in `keys.txt` and your Render environment variables.
 
 ---
 
-## 6. Always-On Cloud Hosting (Access UI from Any Browser)
+## 3. Backend Deployment (Render Free) & External Scheduler (`cron-job.org`)
 
-Because `APScheduler` runs 15-minute background jobs, avoid serverless platforms that sleep after 15 minutes (like Render free web services). Use one of these two always-on options:
+### 3.1 Deploy Backend on Render Free (`render.yaml`)
+1. Push your repository (including `render.yaml`) to GitHub.
+2. Log in to https://dashboard.render.com -> **New + -> Blueprint** (or **Web Service**) -> connect your GitHub repo.
+3. Confirm settings match `render.yaml`:
+   - **Root Directory:** `backend`
+   - **Build Command:** `pip install -r requirements.txt`
+   - **Start Command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`
+   - **Plan:** `Free`
+4. Under **Environment**, add:
+   - `DATABASE_URL`
+   - `TURSO_AUTH_TOKEN`
+   - `CRON_SECRET`
+   - `JWT_SECRET_KEY`
+   - `GOOGLE_DRIVE_CREDENTIALS_JSON`
+   - `GOOGLE_DRIVE_MARKET_FOLDER_ID`
+   - `GOOGLE_DRIVE_LEDGER_FOLDER_ID`
+5. Deploy and verify `https://<your-render-service>.onrender.com/health` returns `{"status": "ok"}`.
 
-### Option A: Oracle Cloud Always Free VM (100% Always-On, 12 GB RAM, 200 GB Disk)
-1. Register at [cloud.oracle.com](https://www.oracle.com/cloud/free/) (requires a credit/debit card for identity verification; stays `$0` unless you manually upgrade).
-2. Create an **Ubuntu 22.04 / 24.04 Compute Instance** (select `VM.Standard.A1.Flex` with 2 OCPUs / 12 GB RAM, or `VM.Standard.E2.1.Micro`).
-3. Download your SSH private key (`.key`) during creation and save its path in `keys.txt`.
-4. In Oracle **Virtual Cloud Network (VCN) → Security Lists**, add Ingress Rules for TCP ports `80`, `443`, `5173`, and `8000`.
-5. SSH into your VM, install Docker & Docker Compose, clone your private GitHub repo, copy your `.env` file, and run:
-   ```bash
-   docker compose up --build -d
-   ```
-6. Open `http://<YOUR-VM-PUBLIC-IP>:5173` from any laptop or mobile browser.
-
-### Option B: Hugging Face Docker Space + Neon Postgres (No Credit Card Required)
-1. Create a free account at [huggingface.co](https://huggingface.co).
-2. Click **New Space** → name it `auto-paper-trader` → select **Docker** as the Space SDK → set visibility to **Private**.
-3. Go to **Space Settings → Variables and secrets** and add `DATABASE_URL` (your Neon URI), `JWT_SECRET_KEY`, and `EXTERNAL_DATA_API_KEY`.
-4. Push your single-container build to the Space repository to access the dashboard via HTTPS from any browser.
+### 3.2 Configure 15-Minute Bar-Aligned Cron Job on `cron-job.org`
+1. Sign up at https://console.cron-job.org/signup and click **Create Cronjob**.
+2. **Title:** `Auto Paper Trader 15m Tick`
+3. **URL:** `https://<your-render-service>.onrender.com/api/cron/tick`
+4. **Execution Schedule:** Custom cron expression `0,15,30,45 * * * *` (or every 15 minutes; Render cold-starts in ~30s and processes the latest settled bar idempotently).
+5. **Advanced -> Request Method:** `POST`
+6. **Advanced -> Headers:** Add header `X-Cron-Secret` with the exact `CRON_SECRET` configured on Render.
+7. Enable the job and verify execution logs show HTTP `200` responses.
 
 ---
 
-## 7. Future Extensibility Credentials (Optional Later)
+## 4. Market Data Feeds (Zero Registration Needed)
 
-When you are ready to enable broker adapters or mobile notifications (`BaseBrokerAdapter` / `BaseNotifier`), register at these portals and fill in the matching slots in `keys.txt`:
-- **Telegram Bot Alerts (Free):** Open Telegram → message `@BotFather` → send `/newbot` → copy `TELEGRAM_BOT_TOKEN`, then message `@userinfobot` to get your `TELEGRAM_CHAT_ID`.
-- **Zerodha Kite Connect:** [developers.kite.trade](https://developers.kite.trade)
-- **Angel One SmartAPI:** [smartapi.angelbroking.com](https://smartapi.angelbroking.com)
-- **Upstox Developer:** [account.upstox.com/developer/apps](https://account.upstox.com/developer/apps)
-- **Binance API:** [binance.com/en/my/settings/api-management](https://www.binance.com/en/my/settings/api-management)
+| Market | Provider / Library | Auth Required | Notes |
+| :--- | :--- | :--- | :--- |
+| **NSE Stocks & Indexes** | `yfinance` / `nselib` | None | Uses `.NS` suffix (`RELIANCE.NS`) and `^NSEI` index mappings |
+| **Crypto Pairs** | `yfinance` / `ccxt` | None | Public OHLCV candles (`BTC-USD` / `BTCUSDT`) |
+
+---
+
+## 5. Optional Future Extensibility Portals (Live Brokers & Alerts)
+- **Telegram Bot Alerts (Free):** Message `@BotFather` in Telegram (`/newbot`) for `TELEGRAM_BOT_TOKEN` and `@userinfobot` for `TELEGRAM_CHAT_ID`
+- **Zerodha Kite Connect:** https://developers.kite.trade
+- **Angel One SmartAPI:** https://smartapi.angelbroking.com
+- **Upstox Developer:** https://account.upstox.com/developer/apps
+- **Binance API:** https://www.binance.com/en/my/settings/api-management

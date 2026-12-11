@@ -1,4 +1,4 @@
-# Auto Paper Trader — Master System Specification & Architecture Plan
+# Auto Paper Trader — Master System Specification & Production Architecture Plan
 
 > **Strict Execution Policy:** This platform is exclusively for algorithmic learning, backtesting, and simulated paper trading. **No real broker order execution is permitted.**
 
@@ -6,199 +6,109 @@
 
 ## 1. Objective & Core Scope
 
-Build a production-ready, full-stack algorithmic paper trading platform named **Auto Paper Trader** supporting:
-- **Asset Classes:** NSE Stocks, NSE Indexes (15 major indexes), and Cryptocurrency pairs (Top 10 USDT pairs)
-- **Quantitative Engine:** 20 built-in technical strategies across 5 categories with a Timeframe Recommendation Engine
-- **Simulated Execution:** Paper trading with realistic `0.1%` slippage, commission modeling, trailing stops, and risk guardrails
-- **Resilience & Concurrency:** Market-isolated risk pools (`NSE` vs. `CRYPTO`), atomic `asyncio.Lock` mutexes, Tenacity DB circuit breakers, and a global kill-switch (`algo_active`)
-- **Analytics & Reporting:** Multi-mode backtesting engine (13 metrics), interactive Recharts UI, and automated daily multi-sheet Excel reporting (`data/reports/YYYY-MM-DD.xlsx`)
+Build a permanent, **$0/month production-ready**, full-stack algorithmic paper trading platform named **Auto Paper Trader** supporting:
+- **Asset Classes:** NSE Stocks (`.NS`), NSE Indexes (15 major indexes), and Cryptocurrency pairs (`-USD` / `USDT` pairs).
+- **Quantitative Engine:** Built-in technical strategies across Trend Following, Momentum, Breakout, Mean Reversion, and Hybrid categories with a Timeframe Recommendation Engine.
+- **Simulated Execution:** Paper trading with realistic `0.1%` slippage, commission modeling (NSE statutory charges vs. Crypto bps), trailing stops, and strict risk guardrails.
+- **Zero-Cost Stateless Resilience:**
+  - **Hosting:** Cloudflare Pages (React/Vite UI) + Render Free Web Service (`uvicorn --workers 1`) + Cloudflare R2 (10-year cold Parquet archive) + Turso Free Tier (5 GB libSQL operational state).
+  - **External Bar-Aligned Scheduling:** `cron-job.org` invoking `POST /api/cron/tick` at `:00:08, :15:08, :30:08, :45:08` with `X-Cron-Secret` and Turso-persisted `last_evaluated_bar_ts` watermarks.
+  - **Production Guardrails (`backend/app/core/guardrails.py`):** Market-isolated risk pools (`NSE_BSE` vs. `CRYPTO`), Global Kill-Switch (`algo_active`), `15:15 IST` intraday auto-square-off, exponential-backoff DB retries (`with_db_retry`), and post-trade failure attribution (`trade_analysis`).
+  - **Dual-Stream Off-Site Backups (`backend/app/services/gdrive_backup.py`):** Daily automated Google Drive + local staging exports separating **Market/Tick OHLCV Data** (`.csv.gz`) from **User Paper-Trade Ledgers** (`.json.gz`).
 
 ---
 
 ## 2. Monorepo Architecture
 
 ```text
-auto-paper-trader/
-├── ui/                     # React + Vite + TypeScript + Material UI frontend
-├── backend/                # FastAPI + SQLAlchemy + Alembic REST API & core engines
+trade-v1/
+├── ui/                          # React + Vite + TypeScript + Tailwind/MUI frontend (Cloudflare Pages)
+├── backend/                     # FastAPI + SQLAlchemy Async + Pydantic v2 API (Render Free)
 │   ├── app/
-│   │   ├── api/            # Route controllers, JWT/RBAC dependencies & rate limiting
-│   │   ├── core/           # Config (Pydantic BaseSettings), security, logging, DB circuit breaker
-│   │   ├── models/         # SQLAlchemy ORM models
-│   │   ├── schemas/        # Pydantic v2 request/response DTOs
-│   │   ├── repositories/   # Database access layer (Repository Pattern)
-│   │   ├── services/       # Paper Trader, Risk Manager, Backtester, Excel Reporter
-│   │   └── strategies/     # BaseStrategy interface, indicators & 20 strategies
-│   ├── alembic/            # Database schema migrations
-│   └── tests/              # Pytest unit, integration, strategy, API & backtest suites
-├── jobs/                   # APScheduler background workers (Asia/Kolkata IST)
-├── shared/                 # Cross-service constants & enums
+│   │   ├── api/
+│   │   │   ├── cron.py          # /api/cron/tick, /api/admin/system-config, /api/admin/backup-drive
+│   │   │   ├── market.py        # /api/market/sync, /api/market/candles, /api/market/symbols
+│   │   │   ├── portfolios.py    # /api/portfolios, orders, trades, mark-to-market
+│   │   │   └── strategies.py    # /api/strategies, backtest, tournament, scanner, run-active
+│   │   ├── core/
+│   │   │   ├── database.py      # Async SQLAlchemy engine (Turso libSQL / SQLite)
+│   │   │   └── guardrails.py    # SystemConfig, TradeAnalysis, kill-switch, 15:15 IST square-off, retries
+│   │   ├── models/              # SQLAlchemy ORM models (portfolios, positions, orders, trades, candles)
+│   │   ├── repositories/        # Database access layer
+│   │   └── services/
+│   │       └── gdrive_backup.py # Two-stream Google Drive + local backups/ archival service
+│   └── requirements.txt
+├── shared/
 │   └── constants/
-│       ├── indexes.py      # VALID_NSE_INDEXES + Yahoo Finance ^NSE* symbol mappings
-│       ├── crypto.py       # SUPPORTED_CRYPTO
-│       └── timeframes.py   # Supported timeframes & ENABLED_BY_DEFAULT = True
-├── data/
-│   └── reports/            # Daily generated Excel workbooks (YYYY-MM-DD.xlsx)
-├── docs/                   # Architecture & API documentation
-├── docker/                 # Dockerfiles for frontend & backend
-├── scripts/                # Seed scripts & maintenance utilities
-├── infra/                  # Cloud deployment & IaC templates
-└── docker-compose.yml      # Multi-container orchestration
+│       ├── keys.py              # Canonical EnvKey enum & local vault loader (keys.txt / .env)
+│       ├── indexes.py           # VALID_NSE_INDEXES + Yahoo Finance ^NSE* symbol mappings
+│       ├── crypto.py            # SUPPORTED_CRYPTO pairs
+│       └── timeframes.py        # Supported timeframes (15m, 30m, 1h, 4h, 1d, 2d, 3d)
+├── backups/                     # Gitignored local staging (market_data/*.csv.gz, user_ledger/*.json.gz)
+├── render.yaml                  # Render Free Web Service deployment blueprint (--workers 1)
+├── auto_paper_project_plan.md   # Master architecture specification
+├── GUIDE.md                     # Account registration, URLs, API keys & deployment walkthrough
+├── ARCHITECTURE_AND_DEPLOYMENT.md # Concise production stack & environment reference
+├── README.md                    # Project overview & quick start
+└── keys.txt                     # Gitignored local credentials vault
 ```
 
 ---
 
-## 3. Technology Stack
+## 3. Technology Stack & $0/Month Infrastructure
 
-- **Frontend (`ui/`):** React, Vite, TypeScript (`strict: true`), Material UI (MUI), TanStack Query, React Router, Axios, Recharts, React Hook Form, Zod, Vite Environment Config
-- **Backend (`backend/`):** Python 3.11+, FastAPI, SQLAlchemy (Async 2.0), Alembic, Pydantic v2, APScheduler, Pandas, NumPy, OpenPyXL, Tenacity (DB retries), Loguru, Pytest
-- **Database:** PostgreSQL (Primary Source of Truth — supports local Postgres, Docker Postgres, Neon, or Supabase) with Tenacity exponential-backoff retries and local SQLite emergency fallback cache. **Never use Excel as primary storage.**
-- **Market Data Providers (Authentic Live Data Only — No Synthetic/Mock Generators):**
-  - **NSE Daily (`1d`+):** `nselib` → `nsepython` → `yfinance` (fallback)
-  - **NSE Intraday (`15m`, `30m`, `1h`, `4h`):** `yfinance` using `.NS` stock suffixes and `^NSE*` index tickers
-  - **Crypto (All Timeframes):** `ccxt` (`binance` public OHLCV)
-
----
-
-## 4. Database Schema (PostgreSQL)
-
-### 4.1 `system_config`
-- `id`: Serial / UUID (PK)
-- `market_context`: `VARCHAR(20)` Unique (`NSE`, `CRYPTO`)
-- `algo_active`: `BOOLEAN` (Default `True` — Global Kill-Switch)
-- `max_open_trades`: `INTEGER` (Default `5` per market context)
-- `risk_per_trade_pct`: `NUMERIC(5,4)` (Default `0.0100` -> `1%`)
-- `daily_loss_limit_pct`: `NUMERIC(5,4)` (Default `0.0300` -> `3%`)
-- `reward_risk_ratio`: `NUMERIC(5,2)` (Default `2.00` -> `2:1`)
-- `base_capital`: `NUMERIC(14,2)` (Default `100000.00`)
-- `slippage_pct`: `NUMERIC(5,4)` (Default `0.0010` -> `0.1%`)
-- `updated_at`: `TIMESTAMP`
-
-### 4.2 `assets`
-- `id`: Serial / UUID (PK)
-- `symbol`: `VARCHAR` (Unique, Indexed)
-- `name`: `VARCHAR`
-- `asset_type`: `ENUM` (`stock`, `index`, `crypto`)
-- `exchange`: `ENUM` (`nse`, `crypto`)
-- `is_active`: `BOOLEAN` (Default `True`)
-- `created_at`: `TIMESTAMP`
-
-### 4.3 `candles`
-- `id`: BigSerial (PK)
-- `asset_id`: FK → `assets.id`
-- `timeframe`: `VARCHAR` (`15m`, `30m`, `1h`, `4h`, `1d`, `2d`, `3d`)
-- `timestamp`: `TIMESTAMP`
-- `open`, `high`, `low`, `close`, `volume`: `NUMERIC` (Required)
-- `vwap`, `open_interest`: `NUMERIC` (Optional)
-- `created_at`: `TIMESTAMP`
-- **Indexes & Constraints:** Indexed on `asset_id`, `timestamp`, `timeframe`; Unique constraint on `(asset_id, timeframe, timestamp)` to prevent duplicates.
-
-### 4.4 `strategies`
-- `id`: Serial / UUID (PK)
-- `name`: `VARCHAR` (Unique)
-- `category`: `VARCHAR` (`Trend Following`, `Momentum`, `Breakout`, `Mean Reversion`, `Hybrid`)
-- `description`: `TEXT`
-- `minimum_timeframe`: `VARCHAR`
-- `ideal_timeframe`: `VARCHAR`
-- `recommended_timeframes`: `JSONB`
-- `enabled`: `BOOLEAN` (Default `True` via `ENABLED_BY_DEFAULT = True`)
-- `created_at`: `TIMESTAMP`
-
-### 4.5 `signals`
-- `id`: Serial / UUID (PK)
-- `strategy_id`: FK → `strategies.id`
-- `asset_id`: FK → `assets.id`
-- `generated_at`: `TIMESTAMP`
-- `signal_type`: `ENUM` (`BUY`, `SELL`, `EXIT`)
-- `price`: `NUMERIC`
-- `confidence_score`: `FLOAT`
-- `timeframe`: `VARCHAR`
-- `notes`: `TEXT`
-
-### 4.6 `paper_trades`
-- `id`: Serial / UUID (PK)
-- `asset_id`: FK → `assets.id`
-- `strategy_id`: FK → `strategies.id`
-- `market_context`: `VARCHAR(20)` (`NSE` or `CRYPTO`)
-- `timeframe`: `VARCHAR`
-- `entry_time`: `TIMESTAMP`
-- `entry_price`: `NUMERIC` (Includes `0.1%` simulated slippage)
-- `exit_time`: `TIMESTAMP` (Nullable)
-- `exit_price`: `NUMERIC` (Nullable)
-- `quantity`: `NUMERIC`
-- `stop_loss`: `NUMERIC`
-- `target`: `NUMERIC`
-- `trailing_stop`: `NUMERIC`
-- `commission`: `NUMERIC` (Default `0.0`)
-- `status`: `ENUM` (`OPEN`, `CLOSED`)
-- `pnl`: `NUMERIC`
-- `pnl_percent`: `FLOAT`
-- `error_category`: `VARCHAR` (Optional post-trade tag: `Volatility`, `Slippage`, `Tight_SL`, `Logic_Flaw`)
-
-### 4.7 `strategy_performance`
-- `id`: Serial / UUID (PK)
-- `strategy_id`: FK → `strategies.id` (Unique)
-- `trades`, `wins`, `losses`: `INTEGER`
-- `win_rate`, `profit_factor`, `sharpe_ratio`, `max_drawdown`, `average_return`: `FLOAT`
+| Layer | Technology / Provider | Free Allowance & Operational Role |
+| :--- | :--- | :--- |
+| **Frontend (`ui/`)** | React, Vite, TypeScript, Recharts on **Cloudflare Pages** | Unlimited static requests, unmetered edge bandwidth, automatic GitHub builds. |
+| **Backend (`backend/`)** | Python 3.11+, FastAPI, SQLAlchemy 2.0 Async, Pandas, NumPy on **Render Free** | 750 free instance hrs/mo (`--workers 1`), no credit card required; wakes cleanly on external cron ticks. |
+| **Scheduler** | **cron-job.org** (`POST /api/cron/tick`) | Free forever (down to 1-min intervals); pings `:00:08, :15:08, :30:08, :45:08` with `X-Cron-Secret`. |
+| **Hot Operational DB** | **Turso Free Tier** (`libsql://` via `sqlalchemy-libsql`) | 5 GB storage, 500M row reads/mo, 10M row writes/mo, zero idle pause; holds state + rolling 90-day candles. |
+| **Cold 10-Yr Archive** | **Cloudflare R2 Free Tier** | 10 GB/mo storage, $0 egress; stores immutable `>90-day` Parquet partitions for long backtests. |
+| **Off-Site Backups** | **Google Drive API** (`gdrive_backup.py`) | Daily `16:00 IST` dual-stream snapshots (`market_candles_*.csv.gz` + `user_papertrade_*.json.gz`). |
+| **Market Data Feeds** | `yfinance` / `nselib` / `ccxt` (Public OHLCV) | Authentic historical and intraday bars (`15m`–`3d`) with zero paid data subscriptions. |
 
 ---
 
-## 5. Assets, Timeframes & Strategies
+## 4. Relational Database Schema (Turso libSQL / SQLite / Postgres Compatible)
 
-### 5.1 Supported Assets (`shared/constants/`)
-- **NSE Indexes (`shared/constants/indexes.py`):** `NIFTY 50`, `NIFTY NEXT 50`, `NIFTY BANK`, `NIFTY FINANCIAL SERVICES`, `NIFTY MIDCAP 100`, `NIFTY SMALLCAP 100`, `NIFTY IT`, `NIFTY FMCG`, `NIFTY AUTO`, `NIFTY PHARMA`, `NIFTY ENERGY`, `NIFTY PSU BANK`, `NIFTY METAL`, `NIFTY REALTY`, `NIFTY INFRA` (plus Yahoo ticker map `^NSEI`, `^NSEBANK`, etc.).
-- **Crypto Assets (`shared/constants/crypto.py`):** `BTCUSDT`, `ETHUSDT`, `BNBUSDT`, `SOLUSDT`, `XRPUSDT`, `DOGEUSDT`, `ADAUSDT`, `AVAXUSDT`, `LINKUSDT`, `MATICUSDT`.
+### 4.1 `system_config` (Market-Isolated Risk Guardrails & Kill-Switch)
+- `id`: Integer PK
+- `market_context`: `VARCHAR(20)` Unique (`NSE_BSE` or `CRYPTO`)
+- `algo_active`: `BOOLEAN` (Default `True` — Global Kill-Switch per market)
+- `max_trades_per_day`: `INTEGER` (Default `5` for `NSE_BSE`, `8` for `CRYPTO`)
+- `max_capital_per_trade_pct`: `FLOAT` (Default `5.0` -> 5% per-trade allocation ceiling)
+- `base_capital_limit`: `FLOAT` (Default `100000.0` INR for `NSE_BSE`, `10000.0` USD for `CRYPTO`)
+- `updated_at`: `TIMESTAMP` (UTC)
 
-### 5.2 Supported Timeframes
-`15m`, `30m`, `1h`, `4h`, `1d`, `2d`, `3d`.
+### 4.2 `trade_analysis` (Post-Trade Attribution & Audit Log)
+- `id`: Integer PK
+- `trade_id`: Integer Indexed (FK reference to closed trade)
+- `symbol`: `VARCHAR(50)`
+- `market_context`: `VARCHAR(20)` (`NSE_BSE` or `CRYPTO`)
+- `signal_type`: `VARCHAR(100)`
+- `error_category`: `VARCHAR(50)` (`Profitable_Execution`, `Slippage`, `Tight_SL`, `Logic_Flaw`, `Volatility`)
+- `why_taken`: `TEXT`
+- `failure_reason`: `TEXT`
+- `lessons_learned`: `TEXT`
+- `created_at`: `TIMESTAMP` (UTC)
 
-### 5.3 All 20 Built-In Strategies (`ENABLED_BY_DEFAULT = True`)
-1. **Trend Following:** `EMA Crossover`, `SMA Crossover`, `SuperTrend`, `MACD Trend`, `ADX Trend`
-2. **Momentum:** `RSI Momentum`, `Stochastic RSI`, `Rate of Change`, `Momentum Breakout`, `VWAP Trend`
-3. **Breakout:** `Opening Range Breakout`, `Donchian Channel`, `Bollinger Breakout`, `Volume Breakout`, `NR7 Breakout`
-4. **Mean Reversion:** `RSI Reversal`, `Bollinger Mean Reversion`, `VWAP Reversion`
-5. **Hybrid:** `EMA + RSI`, `MACD + SuperTrend`
-
-### 5.4 Timeframe Recommendation Engine
-Each strategy defines `minimum_supported_timeframe`, `ideal_timeframe`, and `recommended_timeframes`.
-- Example (`15m` selected):
-  - `✅ SuperTrend Recommended`
-  - `✅ EMA Crossover Recommended`
-  - `⚠ MACD Performs Better On 30m+`
-  - `❌ Donchian Channel Not Recommended`
-
----
-
-## 6. Risk Management, Execution Safeguards & Scheduled Jobs
-
-- **Global Kill-Switch (`algo_active`):** Master toggle in DB/UI; when `False`, all signal generation and trade entries are immediately suppressed.
-- **Atomic Concurrency Locks (`asyncio.Lock`):** Separate locks for `NSE` and `CRYPTO` prevent parallel strategy signals from breaching `max_open_trades` (`5` per market) or `daily_loss_limit` (`3%` per market).
-- **Realistic Fill Modeling:** Applies `0.1%` simulated slippage (`price * 1.001` on `BUY`, `price * 0.999` on `SELL`) and fee deductions.
-- **APScheduler Jobs (`timezone="Asia/Kolkata"`):**
-  - **Every 15m:** Fetch Market Data → Generate Signals → Run Paper Trading Cycle.
-  - **15:15 IST Daily (Mon–Fri):** Intraday NSE Auto-Square Off (liquidates open intraday `NSE` trades on `15m`/`30m`/`1h` timeframes).
-  - **Post-Trade / Periodic:** Recalculate `strategy_performance`.
-  - **Daily EOD:** Export `data/reports/YYYY-MM-DD.xlsx` with 3 worksheets (`Signals`, `Paper Trades`, `Strategy Performance`).
+### 4.3 Core Trading & Market Tables
+- **`portfolios`:** Multi-currency paper accounts (INR for NSE, USD for Crypto), cash balances, and equity tracking.
+- **`positions`:** Open holdings per symbol, average entry price, quantity, stop-loss, and take-profit levels (auto-flattened at `15:15–15:29 IST` for intraday NSE).
+- **`orders` & `trades`:** Simulated fills with `0.1%` slippage, market-specific fees, realized PnL, and strategy tags.
+- **`candles`:** Normalized OHLCV bars (`15m`, `30m`, `1h`, `4h`, `1d`, `2d`, `3d`) with unique composite key `(symbol, timeframe, timestamp)` to guarantee idempotent upserts across closed-market hours.
+- **`strategy_configs` & `backtest_runs`:** Active bot parameters, `last_evaluated_bar_ts` monotonic watermarks, and 13-metric historical backtest results.
 
 ---
 
-## 7. Backtesting Engine
+## 5. Production Guardrails, Cron Execution & Backup Endpoints
 
-Supports **Single Asset Backtest**, **Portfolio Backtest**, **Strategy Comparison**, **Historical Replay**, and **Walk Forward Analysis**, outputting all 13 metrics:
-`Net Profit`, `ROI`, `CAGR`, `Win Rate`, `Profit Factor`, `Sharpe Ratio`, `Sortino Ratio`, `Maximum Drawdown`, `Average Trade`, `Largest Win`, `Largest Loss`, `Consecutive Wins`, `Consecutive Losses`.
-
----
-
-## 8. REST API & Frontend Pages
-
-- **API Endpoints:**
-  - Config/Control: `GET /api/config`, `PATCH /api/config/kill-switch`
-  - Assets: `GET /api/assets`, `GET /api/assets/indexes`, `GET /api/assets/crypto`
-  - Market Data: `GET /api/candles`, `GET /api/candles/latest`
-  - Strategies: `GET /api/strategies`, `PUT /api/strategies/{id}/enable`, `PUT /api/strategies/{id}/disable`
-  - Signals: `GET /api/signals`, `POST /api/signals/run`, `GET /api/signals/today`
-  - Paper Trading: `GET /api/trades`, `GET /api/trades/open`, `GET /api/trades/closed`, `POST /api/trades/run`
-  - Analytics: `GET /api/performance`, `GET /api/dashboard`, `GET /api/backtest`
-- **Frontend Pages (`ui/`):** `Dashboard` (with Global Kill-Switch toggle & Asset Heatmap), `Signals`, `Market Data`, `Strategies`, `Paper Trading`, `Backtesting`.
-- **Recharts Visualizations:** `Candlestick`, `Equity Curve`, `PnL Curve`, `Drawdown Curve`, `Strategy Comparison`, `Win/Loss Distribution`.
-- **Security & Quality:** JWT Auth, RBAC (`ADMIN`, `TRADER`, `VIEWER`), Loguru logging, Pytest (`>=80%` coverage), and extensible `BaseBrokerAdapter` / `BaseNotifier` hooks.
+- **Health & Scheduler Telemetry:**
+  - `GET /health` -> Returns service status and `LAST_TICK_STATE` (`last_tick_at`, `status`, `last_summary`).
+- **Kill-Switch & Risk Controls:**
+  - `GET /api/admin/system-config` -> Inspect `NSE_BSE` and `CRYPTO` limits + scheduler state.
+  - `PATCH /api/admin/system-config/{market_context}` -> Toggle `algo_active` (`true`/`false`) or update `max_trades_per_day`, `max_capital_per_trade_pct`, and `base_capital_limit`.
+- **Bar-Aligned Cron Execution:**
+  - `POST /api/cron/tick` (Header: `X-Cron-Secret`) -> Verifies secret, checks `algo_active`, gates NSE execution to `09:15–15:35 IST (Mon–Fri)` while running Crypto `24/7`, executes `15:15–15:29 IST` intraday NSE square-off, and triggers daily `16:00 IST` backups.
+- **Two-Stream Google Drive Backups:**
+  - `POST /api/admin/backup-drive` -> Manually triggers both backup streams immediately (`market_candles_YYYYMMDD_HHMM.csv.gz` and `user_papertrade_YYYYMMDD_HHMM.json.gz`).
