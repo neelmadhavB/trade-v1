@@ -1,47 +1,54 @@
 import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.portfolio import Position
-from app.models.strategy import StrategyConfig
+from app.models.portfolio import Portfolio, Position
 from app.repositories.market_repo import MarketRepository
-from app.repositories.portfolio_repo import PortfolioRepository
+from app.repositories.strategy_repo import StrategyRepository
 from app.services.execution_service import ExecutionService
-from app.services.market_data_service import MarketDataService
 from app.strategies.registry import get_strategy
 
 class StrategyRunnerService:
     def __init__(self, db: AsyncSession):
         self.db = db
+        self.strat_repo = StrategyRepository(db)
         self.market_repo = MarketRepository(db)
-        self.portfolio_repo = PortfolioRepository(db)
-        self.executor = ExecutionService(db)
+        self.exec_svc = ExecutionService(db)
 
-    async def run_active_strategies(self) -> list[dict]:
-        stmt = select(StrategyConfig).where(StrategyConfig.is_active.is_(True))
-        configs = list((await self.db.execute(stmt)).scalars().all())
+    async def run_all_active(self) -> list[dict]:
+        active = await self.strat_repo.list_strategies(active_only=True)
         results = []
-        for cfg in configs:
-            await MarketDataService(self.db).sync_ohlcv(cfg.symbol, cfg.market, cfg.timeframe, period='5d')
-            candles = await self.market_repo.get_candles(cfg.symbol, cfg.timeframe, limit=120)
-            if len(candles) < 25:
-                results.append({'strategy_id': cfg.id, 'symbol': cfg.symbol, 'action': 'SKIP_INSUFFICIENT_DATA'})
+        for s in active:
+            candles = await self.market_repo.get_candles(s.symbol, s.timeframe, limit=300)
+            if len(candles) < 30:
+                results.append({'strategy_id': s.id, 'name': s.name, 'status': 'skipped_insufficient_candles'})
                 continue
-            df = pd.DataFrame([{'close': c.close, 'open': c.open, 'high': c.high, 'low': c.low, 'volume': c.volume} for c in candles])
-            sig = int(get_strategy(cfg.strategy_type, cfg.params).generate_signals(df).iloc[-1])
-            pos = (await self.db.execute(select(Position).where(Position.portfolio_id == cfg.portfolio_id, Position.symbol == cfg.symbol))).scalar_one_or_none()
-            if sig == 1 and (not pos or pos.quantity == 0):
-                portfolio = await self.portfolio_repo.get_portfolio(cfg.portfolio_id)
-                alloc = min(portfolio.cash_balance * 0.2, portfolio.initial_capital * 0.2)
-                price = float(df.iloc[-1]['close'])
-                qty = round(alloc / price, 4) if cfg.market.upper() == 'CRYPTO' else float(int(alloc // price))
+            df = pd.DataFrame([{'timestamp': c.timestamp, 'open': c.open, 'high': c.high, 'low': c.low, 'close': c.close, 'volume': c.volume} for c in candles])
+            latest_px = float(df['close'].iloc[-1])
+            p_res = await self.db.execute(select(Portfolio).where(Portfolio.id == s.portfolio_id))
+            portfolio = p_res.scalar_one_or_none()
+            pos_res = await self.db.execute(select(Position).where(Position.portfolio_id == s.portfolio_id, Position.symbol == s.symbol))
+            pos = pos_res.scalar_one_or_none()
+            sl_pct = float((s.params or {}).get('stop_loss_pct', 0.0))
+            tp_pct = float((s.params or {}).get('take_profit_pct', 0.0))
+            if pos and pos.quantity > 0 and pos.avg_entry_price > 0:
+                chg_pct = ((latest_px - pos.avg_entry_price) / pos.avg_entry_price) * 100.0
+                if (sl_pct > 0 and chg_pct <= -sl_pct) or (tp_pct > 0 and chg_pct >= tp_pct):
+                    reason = 'stop_loss_hit' if chg_pct <= -sl_pct else 'take_profit_hit'
+                    trade = await self.exec_svc.execute_order(s.portfolio_id, s.symbol, 'SELL', pos.quantity)
+                    results.append({'strategy_id': s.id, 'name': s.name, 'status': reason, 'trade_id': trade.id})
+                    continue
+            clean_params = {k: v for k, v in (s.params or {}).items() if k not in ('stop_loss_pct', 'take_profit_pct')}
+            algo = get_strategy(s.strategy_type, params=clean_params)
+            sig = int(algo.generate_signals(df).iloc[-1])
+            if sig == 1 and portfolio and portfolio.cash_balance > 0:
+                qty = round((portfolio.cash_balance * 0.20) / latest_px, 4)
                 if qty > 0:
-                    order, _ = await self.executor.place_order(cfg.portfolio_id, cfg.symbol, 'BUY', qty, strategy_id=cfg.id)
-                    results.append({'strategy_id': cfg.id, 'symbol': cfg.symbol, 'action': 'BUY', 'qty': qty, 'price': order.filled_price})
-                else:
-                    results.append({'strategy_id': cfg.id, 'symbol': cfg.symbol, 'action': 'HOLD_LOW_ALLOC'})
+                    trade = await self.exec_svc.execute_order(s.portfolio_id, s.symbol, 'BUY', qty)
+                    results.append({'strategy_id': s.id, 'name': s.name, 'status': 'executed_buy', 'trade_id': trade.id})
+                    continue
             elif sig == -1 and pos and pos.quantity > 0:
-                order, trade = await self.executor.place_order(cfg.portfolio_id, cfg.symbol, 'SELL', pos.quantity, strategy_id=cfg.id)
-                results.append({'strategy_id': cfg.id, 'symbol': cfg.symbol, 'action': 'SELL', 'qty': pos.quantity, 'pnl': trade.realized_pnl})
-            else:
-                results.append({'strategy_id': cfg.id, 'symbol': cfg.symbol, 'action': 'HOLD'})
+                trade = await self.exec_svc.execute_order(s.portfolio_id, s.symbol, 'SELL', pos.quantity)
+                results.append({'strategy_id': s.id, 'name': s.name, 'status': 'executed_sell', 'trade_id': trade.id})
+                continue
+            results.append({'strategy_id': s.id, 'name': s.name, 'status': 'hold'})
         return results
