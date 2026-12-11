@@ -4,7 +4,6 @@ import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.backtest import BacktestRun
 from app.repositories.market_repo import MarketRepository
-from app.repositories.strategy_repo import StrategyRepository
 from app.strategies.registry import get_strategy
 
 def _fee(market: str, side: str, notional: float) -> float:
@@ -22,7 +21,6 @@ class BacktestService:
     def __init__(self, db: AsyncSession):
         self.db = db
         self.market_repo = MarketRepository(db)
-        self.strategy_repo = StrategyRepository(db)
 
     async def simulate_metrics(self, strategy_type: str, symbol: str, market: str, timeframe: str, initial_capital: float, params: dict | None = None, stop_loss_pct: float = 0.0, take_profit_pct: float = 0.0) -> dict:
         candles = await self.market_repo.get_candles(symbol, timeframe, limit=1500)
@@ -80,5 +78,5 @@ class BacktestService:
     async def run_backtest(self, strategy_type: str, symbol: str, market: str, timeframe: str, initial_capital: float, params: dict | None = None, stop_loss_pct: float = 0.0, take_profit_pct: float = 0.0) -> BacktestRun:
         m = await self.simulate_metrics(strategy_type, symbol, market, timeframe, initial_capital, params=params, stop_loss_pct=stop_loss_pct, take_profit_pct=take_profit_pct)
         run = BacktestRun(strategy_type=strategy_type, symbol=symbol, market=market, timeframe=timeframe, initial_capital=initial_capital, final_capital=m['final_capital'], total_return_pct=m['total_return_pct'], max_drawdown_pct=m['max_drawdown_pct'], total_trades=m['total_trades'])
-        await self.strategy_repo.save_backtest(run)
+        self.db.add(run); await self.db.commit(); await self.db.refresh(run)
         return run

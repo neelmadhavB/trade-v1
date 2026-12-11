@@ -2,20 +2,19 @@ import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.portfolio import Portfolio, Position
+from app.models.strategy import StrategyConfig
 from app.repositories.market_repo import MarketRepository
-from app.repositories.strategy_repo import StrategyRepository
 from app.services.execution_service import ExecutionService
 from app.strategies.registry import get_strategy
 
 class StrategyRunnerService:
     def __init__(self, db: AsyncSession):
         self.db = db
-        self.strat_repo = StrategyRepository(db)
         self.market_repo = MarketRepository(db)
         self.exec_svc = ExecutionService(db)
 
-    async def run_all_active(self) -> list[dict]:
-        active = await self.strat_repo.list_strategies(active_only=True)
+    async def run_active_strategies(self) -> list[dict]:
+        active = list((await self.db.execute(select(StrategyConfig).where(StrategyConfig.is_active == True))).scalars().all())
         results = []
         for s in active:
             candles = await self.market_repo.get_candles(s.symbol, s.timeframe, limit=300)
@@ -24,10 +23,8 @@ class StrategyRunnerService:
                 continue
             df = pd.DataFrame([{'timestamp': c.timestamp, 'open': c.open, 'high': c.high, 'low': c.low, 'close': c.close, 'volume': c.volume} for c in candles])
             latest_px = float(df['close'].iloc[-1])
-            p_res = await self.db.execute(select(Portfolio).where(Portfolio.id == s.portfolio_id))
-            portfolio = p_res.scalar_one_or_none()
-            pos_res = await self.db.execute(select(Position).where(Position.portfolio_id == s.portfolio_id, Position.symbol == s.symbol))
-            pos = pos_res.scalar_one_or_none()
+            portfolio = (await self.db.execute(select(Portfolio).where(Portfolio.id == s.portfolio_id))).scalar_one_or_none()
+            pos = (await self.db.execute(select(Position).where(Position.portfolio_id == s.portfolio_id, Position.symbol == s.symbol))).scalar_one_or_none()
             sl_pct = float((s.params or {}).get('stop_loss_pct', 0.0))
             tp_pct = float((s.params or {}).get('take_profit_pct', 0.0))
             if pos and pos.quantity > 0 and pos.avg_entry_price > 0:

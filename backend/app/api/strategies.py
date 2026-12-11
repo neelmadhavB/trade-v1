@@ -1,55 +1,57 @@
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
-from app.models.strategy import StrategyConfig as Strategy
+from app.models.strategy import BacktestRun, StrategyConfig
 from app.repositories.market_repo import MarketRepository
-
-from app.schemas.strategy import BacktestRequest, BacktestRead, StrategyCreate, StrategyRead
+from app.schemas.strategy import BacktestOut, BacktestRequest, StrategyCreate, StrategyOut
 from app.services.backtest_service import BacktestService
 from app.services.market_data_service import MarketDataService
 from app.services.strategy_runner import StrategyRunnerService
 from app.strategies.registry import STRATEGY_REGISTRY, get_strategy
 from shared.constants import CRYPTO_PAIRS, NSE_INDEXES
 
-router = APIRouter(prefix='/api/strategies', tags=['strategies'])
+router = APIRouter(prefix='/api/strategies', tags=['Strategies & Backtests'])
 
 class DetailedBacktestReq(BacktestRequest):
-    params: dict | None = None
     stop_loss_pct: float = 0.0
     take_profit_pct: float = 0.0
+
+@router.get('/available')
+async def available_strategies():
+    return {k: v.default_params for k, v in STRATEGY_REGISTRY.items()}
 
 @router.get('/catalog')
 async def strategy_catalog():
     return [{'id': k, 'default_params': cls.default_params} for k, cls in STRATEGY_REGISTRY.items()]
 
-@router.get('', response_model=list[StrategyRead])
+@router.get('', response_model=list[StrategyOut])
 async def list_strategies(db: AsyncSession = Depends(get_db)):
-    return await StrategyRepository(db).list_strategies()
+    return list((await db.execute(select(StrategyConfig).order_by(StrategyConfig.id.desc()))).scalars().all())
 
-@router.post('', response_model=StrategyRead)
+@router.post('', response_model=StrategyOut)
 async def create_strategy(payload: StrategyCreate, db: AsyncSession = Depends(get_db)):
-    get_strategy(payload.strategy_type, payload.params)
-    strat = Strategy(**payload.model_dump())
-    return await StrategyRepository(db).create_strategy(strat)
+    if payload.strategy_type not in STRATEGY_REGISTRY:
+        raise HTTPException(status_code=400, detail=f'Invalid strategy_type: {payload.strategy_type}')
+    cfg = StrategyConfig(**payload.model_dump())
+    db.add(cfg); await db.commit(); await db.refresh(cfg)
+    return cfg
 
-@router.patch('/{strategy_id}/toggle', response_model=StrategyRead)
+@router.patch('/{strategy_id}/toggle', response_model=StrategyOut)
 async def toggle_strategy(strategy_id: int, db: AsyncSession = Depends(get_db)):
-    repo = StrategyRepository(db)
-    strat = await repo.get_strategy(strategy_id)
-    if not strat:
+    cfg = (await db.execute(select(StrategyConfig).where(StrategyConfig.id == strategy_id))).scalar_one_or_none()
+    if not cfg:
         raise HTTPException(status_code=404, detail='Strategy not found')
-    strat.is_active = not strat.is_active
-    await db.commit()
-    await db.refresh(strat)
-    return strat
+    cfg.is_active = not cfg.is_active
+    await db.commit(); await db.refresh(cfg)
+    return cfg
 
 @router.post('/run-active')
-async def run_active_strategies(db: AsyncSession = Depends(get_db)):
-    return await StrategyRunnerService(db).run_all_active()
+async def trigger_active_strategies(db: AsyncSession = Depends(get_db)):
+    return {'executions': await StrategyRunnerService(db).run_active_strategies()}
 
-@router.post('/backtest', response_model=BacktestRead)
+@router.post('/backtest', response_model=BacktestOut)
 async def run_backtest(payload: DetailedBacktestReq, db: AsyncSession = Depends(get_db)):
     try:
         return await BacktestService(db).run_backtest(payload.strategy_type, payload.symbol, payload.market, payload.timeframe, payload.initial_capital, params=payload.params, stop_loss_pct=payload.stop_loss_pct, take_profit_pct=payload.take_profit_pct)
@@ -80,9 +82,7 @@ async def run_tournament(payload: DetailedBacktestReq, db: AsyncSession = Depend
 
 @router.get('/scanner')
 async def scan_market(market: str = 'NSE', timeframe: str = '15m', strategy_type: str = 'emac_atv_psar', auto_sync: bool = True, db: AsyncSession = Depends(get_db)):
-    m_repo = MarketRepository(db)
-    m_svc = MarketDataService(db)
-    strat = get_strategy(strategy_type)
+    m_repo, m_svc, strat = MarketRepository(db), MarketDataService(db), get_strategy(strategy_type)
     syms = list(NSE_INDEXES.keys()) if market == 'NSE' else list(CRYPTO_PAIRS.keys())
     hits = []
     for sym in syms:
@@ -91,13 +91,12 @@ async def scan_market(market: str = 'NSE', timeframe: str = '15m', strategy_type
             await m_svc.sync_candles(sym, market, timeframe, '5d')
             candles = await m_repo.get_candles(sym, timeframe, limit=250)
         if len(candles) < 30:
-            hits.append({'symbol': sym, 'signal': 0, 'label': 'NO DATA', 'close': None})
-            continue
+            hits.append({'symbol': sym, 'signal': 0, 'label': 'NO DATA', 'close': None}); continue
         df = pd.DataFrame([{'timestamp': c.timestamp, 'open': c.open, 'high': c.high, 'low': c.low, 'close': c.close, 'volume': c.volume} for c in candles])
         sig = int(strat.generate_signals(df).iloc[-1])
         hits.append({'symbol': sym, 'signal': sig, 'label': 'BUY' if sig == 1 else ('SELL' if sig == -1 else 'NEUTRAL'), 'close': round(float(df['close'].iloc[-1]), 2)})
     return hits
 
-@router.get('/backtests', response_model=list[BacktestRead])
+@router.get('/backtests', response_model=list[BacktestOut])
 async def list_backtests(db: AsyncSession = Depends(get_db)):
-    return await StrategyRepository(db).list_backtests()
+    return list((await db.execute(select(BacktestRun).order_by(BacktestRun.created_at.desc()).limit(50))).scalars().all())
