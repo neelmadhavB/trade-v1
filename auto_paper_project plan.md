@@ -1,600 +1,204 @@
-# Auto Paper Trader - Complete System Prompt
+# Auto Paper Trader — Master System Specification & Architecture Plan
 
-## API Key
-```text
-AQ.Ab8RN6LwR3XuYuNTwSUkyGJM738XxTI5hGBtJ7z43Kb1E06YKA
-```
+> **Strict Execution Policy:** This platform is exclusively for algorithmic learning, backtesting, and simulated paper trading. **No real broker order execution is permitted.**
 
 ---
 
-## Objective
-Build a production-ready algorithmic paper trading platform named **Auto Paper Trader**.
+## 1. Objective & Core Scope
 
-The platform must support:
-- NSE stocks
-- NSE indexes
-- Crypto assets
-- Multiple trading strategies
-- Signal generation
-- Paper trading
-- Backtesting
-- Performance analytics
-- Strategy management
-- Daily Excel reporting
-
-> **Note:** The platform is for learning, experimentation, and paper trading only. **No real order execution.**
+Build a production-ready, full-stack algorithmic paper trading platform named **Auto Paper Trader** supporting:
+- **Asset Classes:** NSE Stocks, NSE Indexes (15 major indexes), and Cryptocurrency pairs (Top 10 USDT pairs)
+- **Quantitative Engine:** 20 built-in technical strategies across 5 categories with a Timeframe Recommendation Engine
+- **Simulated Execution:** Paper trading with realistic `0.1%` slippage, commission modeling, trailing stops, and risk guardrails
+- **Resilience & Concurrency:** Market-isolated risk pools (`NSE` vs. `CRYPTO`), atomic `asyncio.Lock` mutexes, Tenacity DB circuit breakers, and a global kill-switch (`algo_active`)
+- **Analytics & Reporting:** Multi-mode backtesting engine (13 metrics), interactive Recharts UI, and automated daily multi-sheet Excel reporting (`data/reports/YYYY-MM-DD.xlsx`)
 
 ---
 
-## Architecture
-Create a monorepo structure:
+## 2. Monorepo Architecture
 
 ```text
 auto-paper-trader/
-├── ui/
-├── backend/
-├── jobs/
-├── shared/
+├── ui/                     # React + Vite + TypeScript + Material UI frontend
+├── backend/                # FastAPI + SQLAlchemy + Alembic REST API & core engines
+│   ├── app/
+│   │   ├── api/            # Route controllers, JWT/RBAC dependencies & rate limiting
+│   │   ├── core/           # Config (Pydantic BaseSettings), security, logging, DB circuit breaker
+│   │   ├── models/         # SQLAlchemy ORM models
+│   │   ├── schemas/        # Pydantic v2 request/response DTOs
+│   │   ├── repositories/   # Database access layer (Repository Pattern)
+│   │   ├── services/       # Paper Trader, Risk Manager, Backtester, Excel Reporter
+│   │   └── strategies/     # BaseStrategy interface, indicators & 20 strategies
+│   ├── alembic/            # Database schema migrations
+│   └── tests/              # Pytest unit, integration, strategy, API & backtest suites
+├── jobs/                   # APScheduler background workers (Asia/Kolkata IST)
+├── shared/                 # Cross-service constants & enums
+│   └── constants/
+│       ├── indexes.py      # VALID_NSE_INDEXES + Yahoo Finance ^NSE* symbol mappings
+│       ├── crypto.py       # SUPPORTED_CRYPTO
+│       └── timeframes.py   # Supported timeframes & ENABLED_BY_DEFAULT = True
 ├── data/
-├── docs/
-├── docker/
-├── scripts/
-└── infra/
+│   └── reports/            # Daily generated Excel workbooks (YYYY-MM-DD.xlsx)
+├── docs/                   # Architecture & API documentation
+├── docker/                 # Dockerfiles for frontend & backend
+├── scripts/                # Seed scripts & maintenance utilities
+├── infra/                  # Cloud deployment & IaC templates
+└── docker-compose.yml      # Multi-container orchestration
 ```
 
 ---
 
-## Technology Stack
+## 3. Technology Stack
 
-### Frontend
-- React
-- Vite
-- TypeScript
-- Material UI
-- TanStack Query
-- React Router
-- Axios
-- Recharts
-- React Hook Form
-- Zod
-- Vite Environment Config
-
-### Backend
-- FastAPI
-- SQLAlchemy
-- Alembic
-- Pydantic
-- APScheduler
-- Pandas
-- NumPy
-- OpenPyXL
-- PostgreSQL
-- Redis (optional future)
-- Loguru
-- Pytest
+- **Frontend (`ui/`):** React, Vite, TypeScript (`strict: true`), Material UI (MUI), TanStack Query, React Router, Axios, Recharts, React Hook Form, Zod, Vite Environment Config
+- **Backend (`backend/`):** Python 3.11+, FastAPI, SQLAlchemy (Async 2.0), Alembic, Pydantic v2, APScheduler, Pandas, NumPy, OpenPyXL, Tenacity (DB retries), Loguru, Pytest
+- **Database:** PostgreSQL (Primary Source of Truth — supports local Postgres, Docker Postgres, Neon, or Supabase) with Tenacity exponential-backoff retries and local SQLite emergency fallback cache. **Never use Excel as primary storage.**
+- **Market Data Providers (Authentic Live Data Only — No Synthetic/Mock Generators):**
+  - **NSE Daily (`1d`+):** `nselib` → `nsepython` → `yfinance` (fallback)
+  - **NSE Intraday (`15m`, `30m`, `1h`, `4h`):** `yfinance` using `.NS` stock suffixes and `^NSE*` index tickers
+  - **Crypto (All Timeframes):** `ccxt` (`binance` public OHLCV)
 
 ---
 
-## Jobs
-Python-based scheduled jobs for:
-- Market Data Collection
-- Signal Generation
-- Paper Trading
-- Performance Calculation
-- Daily Excel Export
+## 4. Database Schema (PostgreSQL)
+
+### 4.1 `system_config`
+- `id`: Serial / UUID (PK)
+- `market_context`: `VARCHAR(20)` Unique (`NSE`, `CRYPTO`)
+- `algo_active`: `BOOLEAN` (Default `True` — Global Kill-Switch)
+- `max_open_trades`: `INTEGER` (Default `5` per market context)
+- `risk_per_trade_pct`: `NUMERIC(5,4)` (Default `0.0100` -> `1%`)
+- `daily_loss_limit_pct`: `NUMERIC(5,4)` (Default `0.0300` -> `3%`)
+- `reward_risk_ratio`: `NUMERIC(5,2)` (Default `2.00` -> `2:1`)
+- `base_capital`: `NUMERIC(14,2)` (Default `100000.00`)
+- `slippage_pct`: `NUMERIC(5,4)` (Default `0.0010` -> `0.1%`)
+- `updated_at`: `TIMESTAMP`
+
+### 4.2 `assets`
+- `id`: Serial / UUID (PK)
+- `symbol`: `VARCHAR` (Unique, Indexed)
+- `name`: `VARCHAR`
+- `asset_type`: `ENUM` (`stock`, `index`, `crypto`)
+- `exchange`: `ENUM` (`nse`, `crypto`)
+- `is_active`: `BOOLEAN` (Default `True`)
+- `created_at`: `TIMESTAMP`
+
+### 4.3 `candles`
+- `id`: BigSerial (PK)
+- `asset_id`: FK → `assets.id`
+- `timeframe`: `VARCHAR` (`15m`, `30m`, `1h`, `4h`, `1d`, `2d`, `3d`)
+- `timestamp`: `TIMESTAMP`
+- `open`, `high`, `low`, `close`, `volume`: `NUMERIC` (Required)
+- `vwap`, `open_interest`: `NUMERIC` (Optional)
+- `created_at`: `TIMESTAMP`
+- **Indexes & Constraints:** Indexed on `asset_id`, `timestamp`, `timeframe`; Unique constraint on `(asset_id, timeframe, timestamp)` to prevent duplicates.
+
+### 4.4 `strategies`
+- `id`: Serial / UUID (PK)
+- `name`: `VARCHAR` (Unique)
+- `category`: `VARCHAR` (`Trend Following`, `Momentum`, `Breakout`, `Mean Reversion`, `Hybrid`)
+- `description`: `TEXT`
+- `minimum_timeframe`: `VARCHAR`
+- `ideal_timeframe`: `VARCHAR`
+- `recommended_timeframes`: `JSONB`
+- `enabled`: `BOOLEAN` (Default `True` via `ENABLED_BY_DEFAULT = True`)
+- `created_at`: `TIMESTAMP`
+
+### 4.5 `signals`
+- `id`: Serial / UUID (PK)
+- `strategy_id`: FK → `strategies.id`
+- `asset_id`: FK → `assets.id`
+- `generated_at`: `TIMESTAMP`
+- `signal_type`: `ENUM` (`BUY`, `SELL`, `EXIT`)
+- `price`: `NUMERIC`
+- `confidence_score`: `FLOAT`
+- `timeframe`: `VARCHAR`
+- `notes`: `TEXT`
+
+### 4.6 `paper_trades`
+- `id`: Serial / UUID (PK)
+- `asset_id`: FK → `assets.id`
+- `strategy_id`: FK → `strategies.id`
+- `market_context`: `VARCHAR(20)` (`NSE` or `CRYPTO`)
+- `timeframe`: `VARCHAR`
+- `entry_time`: `TIMESTAMP`
+- `entry_price`: `NUMERIC` (Includes `0.1%` simulated slippage)
+- `exit_time`: `TIMESTAMP` (Nullable)
+- `exit_price`: `NUMERIC` (Nullable)
+- `quantity`: `NUMERIC`
+- `stop_loss`: `NUMERIC`
+- `target`: `NUMERIC`
+- `trailing_stop`: `NUMERIC`
+- `commission`: `NUMERIC` (Default `0.0`)
+- `status`: `ENUM` (`OPEN`, `CLOSED`)
+- `pnl`: `NUMERIC`
+- `pnl_percent`: `FLOAT`
+- `error_category`: `VARCHAR` (Optional post-trade tag: `Volatility`, `Slippage`, `Tight_SL`, `Logic_Flaw`)
+
+### 4.7 `strategy_performance`
+- `id`: Serial / UUID (PK)
+- `strategy_id`: FK → `strategies.id` (Unique)
+- `trades`, `wins`, `losses`: `INTEGER`
+- `win_rate`, `profit_factor`, `sharpe_ratio`, `max_drawdown`, `average_return`: `FLOAT`
 
 ---
 
-## Database
-- Use **PostgreSQL** as the source of truth.
-- **Never** use Excel as primary storage.
-- Excel is only for reporting.
+## 5. Assets, Timeframes & Strategies
 
-### Database Tables
+### 5.1 Supported Assets (`shared/constants/`)
+- **NSE Indexes (`shared/constants/indexes.py`):** `NIFTY 50`, `NIFTY NEXT 50`, `NIFTY BANK`, `NIFTY FINANCIAL SERVICES`, `NIFTY MIDCAP 100`, `NIFTY SMALLCAP 100`, `NIFTY IT`, `NIFTY FMCG`, `NIFTY AUTO`, `NIFTY PHARMA`, `NIFTY ENERGY`, `NIFTY PSU BANK`, `NIFTY METAL`, `NIFTY REALTY`, `NIFTY INFRA` (plus Yahoo ticker map `^NSEI`, `^NSEBANK`, etc.).
+- **Crypto Assets (`shared/constants/crypto.py`):** `BTCUSDT`, `ETHUSDT`, `BNBUSDT`, `SOLUSDT`, `XRPUSDT`, `DOGEUSDT`, `ADAUSDT`, `AVAXUSDT`, `LINKUSDT`, `MATICUSDT`.
 
-#### `assets`
-- `id`
-- `symbol`
-- `name`
-- `asset_type` (`stock`, `index`, `crypto`)
-- `exchange` (`nse`, `crypto`)
-- `is_active`
-- `created_at`
+### 5.2 Supported Timeframes
+`15m`, `30m`, `1h`, `4h`, `1d`, `2d`, `3d`.
 
-#### `candles`
-- `id`
-- `asset_id`
-- `timeframe`
-- `timestamp`
-- `open`
-- `high`
-- `low`
-- `close`
-- `volume`
-- `created_at`
-- **Indexes:** `asset_id`, `timestamp`, `timeframe`
+### 5.3 All 20 Built-In Strategies (`ENABLED_BY_DEFAULT = True`)
+1. **Trend Following:** `EMA Crossover`, `SMA Crossover`, `SuperTrend`, `MACD Trend`, `ADX Trend`
+2. **Momentum:** `RSI Momentum`, `Stochastic RSI`, `Rate of Change`, `Momentum Breakout`, `VWAP Trend`
+3. **Breakout:** `Opening Range Breakout`, `Donchian Channel`, `Bollinger Breakout`, `Volume Breakout`, `NR7 Breakout`
+4. **Mean Reversion:** `RSI Reversal`, `Bollinger Mean Reversion`, `VWAP Reversion`
+5. **Hybrid:** `EMA + RSI`, `MACD + SuperTrend`
 
-#### `strategies`
-- `id`
-- `name`
-- `description`
-- `minimum_timeframe`
-- `ideal_timeframe`
-- `enabled`
-- `created_at`
-
-#### `signals`
-- `id`
-- `strategy_id`
-- `asset_id`
-- `generated_at`
-- `signal_type` (`BUY`, `SELL`, `EXIT`)
-- `price`
-- `confidence_score`
-- `timeframe`
-- `notes`
-
-#### `paper_trades`
-- `id`
-- `asset_id`
-- `strategy_id`
-- `entry_time`
-- `entry_price`
-- `exit_time`
-- `exit_price`
-- `quantity`
-- `stop_loss`
-- `target`
-- `trailing_stop`
-- `status` (`OPEN`, `CLOSED`)
-- `pnl`
-- `pnl_percent`
-
-#### `strategy_performance`
-- `id`
-- `strategy_id`
-- `trades`
-- `wins`
-- `losses`
-- `win_rate`
-- `profit_factor`
-- `sharpe_ratio`
-- `max_drawdown`
-- `average_return`
+### 5.4 Timeframe Recommendation Engine
+Each strategy defines `minimum_supported_timeframe`, `ideal_timeframe`, and `recommended_timeframes`.
+- Example (`15m` selected):
+  - `✅ SuperTrend Recommended`
+  - `✅ EMA Crossover Recommended`
+  - `⚠ MACD Performs Better On 30m+`
+  - `❌ Donchian Channel Not Recommended`
 
 ---
 
-## Asset Support
+## 6. Risk Management, Execution Safeguards & Scheduled Jobs
 
-### NSE Indexes
-Store in `shared/constants/indexes.py`:
-
-```python
-VALID_NSE_INDEXES = [
-    "NIFTY 50",
-    "NIFTY NEXT 50",
-    "NIFTY BANK",
-    "NIFTY FINANCIAL SERVICES",
-    "NIFTY MIDCAP 100",
-    "NIFTY SMALLCAP 100",
-    "NIFTY IT",
-    "NIFTY FMCG",
-    "NIFTY AUTO",
-    "NIFTY PHARMA",
-    "NIFTY ENERGY",
-    "NIFTY PSU BANK",
-    "NIFTY METAL",
-    "NIFTY REALTY",
-    "NIFTY INFRA"
-]
-```
-
-### Crypto Assets
-Store in `shared/constants/crypto.py`:
-
-```python
-SUPPORTED_CRYPTO = [
-    "BTCUSDT",
-    "ETHUSDT",
-    "BNBUSDT",
-    "SOLUSDT",
-    "XRPUSDT",
-    "DOGEUSDT",
-    "ADAUSDT",
-    "AVAXUSDT",
-    "LINKUSDT",
-    "MATICUSDT"
-]
-```
+- **Global Kill-Switch (`algo_active`):** Master toggle in DB/UI; when `False`, all signal generation and trade entries are immediately suppressed.
+- **Atomic Concurrency Locks (`asyncio.Lock`):** Separate locks for `NSE` and `CRYPTO` prevent parallel strategy signals from breaching `max_open_trades` (`5` per market) or `daily_loss_limit` (`3%` per market).
+- **Realistic Fill Modeling:** Applies `0.1%` simulated slippage (`price * 1.001` on `BUY`, `price * 0.999` on `SELL`) and fee deductions.
+- **APScheduler Jobs (`timezone="Asia/Kolkata"`):**
+  - **Every 15m:** Fetch Market Data → Generate Signals → Run Paper Trading Cycle.
+  - **15:15 IST Daily (Mon–Fri):** Intraday NSE Auto-Square Off (liquidates open intraday `NSE` trades on `15m`/`30m`/`1h` timeframes).
+  - **Post-Trade / Periodic:** Recalculate `strategy_performance`.
+  - **Daily EOD:** Export `data/reports/YYYY-MM-DD.xlsx` with 3 worksheets (`Signals`, `Paper Trades`, `Strategy Performance`).
 
 ---
 
-## Essential Market Data
-Only fetch fields required for strategy generation and backtesting:
-- `timestamp`
-- `open`
-- `high`
-- `low`
-- `close`
-- `volume`
+## 7. Backtesting Engine
 
-**Optional:**
-- `vwap`
-- `open_interest`
-
-Avoid fetching unnecessary market metadata.
+Supports **Single Asset Backtest**, **Portfolio Backtest**, **Strategy Comparison**, **Historical Replay**, and **Walk Forward Analysis**, outputting all 13 metrics:
+`Net Profit`, `ROI`, `CAGR`, `Win Rate`, `Profit Factor`, `Sharpe Ratio`, `Sortino Ratio`, `Maximum Drawdown`, `Average Trade`, `Largest Win`, `Largest Loss`, `Consecutive Wins`, `Consecutive Losses`.
 
 ---
 
-## Data Providers
-
-### NSE
-Preferred order:
-1. `nselib`
-2. `nsepython`
-3. `yfinance` (fallback)
-
-### Crypto
-- `ccxt`
-
----
-
-## Supported Timeframes
-- `15m`
-- `30m`
-- `1h`
-- `4h`
-- `1d`
-- `2d`
-- `3d`
-
-Strategies must validate supported timeframes.
-
----
-
-## Trading Strategies
-Implement all strategies initially enabled (`ENABLED_BY_DEFAULT = True`).
-
-### Trend Following
-1. EMA Crossover
-2. SMA Crossover
-3. SuperTrend
-4. MACD Trend
-5. ADX Trend
-
-### Momentum
-6. RSI Momentum
-7. Stochastic RSI
-8. Rate of Change
-9. Momentum Breakout
-10. VWAP Trend
-
-### Breakout
-11. Opening Range Breakout
-12. Donchian Channel
-13. Bollinger Breakout
-14. Volume Breakout
-15. NR7 Breakout
-
-### Mean Reversion
-16. RSI Reversal
-17. Bollinger Mean Reversion
-18. VWAP Reversion
-
-### Hybrid
-19. EMA + RSI
-20. MACD + SuperTrend
-
----
-
-## Timeframe Recommendation Engine
-Each strategy must provide:
-- `minimum_supported_timeframe`
-- `ideal_timeframe`
-- `recommended_timeframes`
-
-**Example:**
-```json
-{
-  "strategy": "MACD",
-  "minimum": "30m",
-  "ideal": "1h",
-  "recommended": ["1h", "4h"]
-}
-```
-
-### UI Behavior
-If user selects `15m`, show:
-- ✅ SuperTrend Recommended
-- ✅ EMA Crossover Recommended
-- ⚠ MACD Performs Better On 30m+
-- ❌ Donchian Channel Not Recommended
-
----
-
-## Market Data Jobs
-
-### Fetch Market Data
-- **Schedule:** Every 15 minutes
-- **Responsibilities:**
-  - Fetch OHLCV
-  - Store candles
-  - Validate duplicates
-  - Retry failures
-
-### Generate Signals
-- **Schedule:** Every 15 minutes
-- **Responsibilities:**
-  - Read recent candles
-  - Execute enabled strategies
-  - Generate `BUY` / `SELL` / `EXIT` signals
-  - Calculate confidence score
-  - Store signals
-
-### Paper Trading Engine
-- **Schedule:** Every signal cycle
-- **Responsibilities:**
-  - Open trades
-  - Close trades
-  - Update stop loss
-  - Update trailing stop
-  - Calculate PnL
-
----
-
-## Risk Management
-Every strategy must support:
-- Position Size
-- Risk Per Trade
-- Maximum Open Trades
-- Trailing Stop
-- Stop Loss
-- Target
-- Daily Loss Limit
-
-### Defaults
-- **Risk per trade:** `1%`
-- **Max open trades:** `5`
-- **Daily loss limit:** `3%`
-- **Reward Risk:** `2:1`
-
----
-
-## Backtesting Engine
-Create a dedicated engine.
-
-### Features
-- Historical Replay
-- Walk Forward Analysis
-- Strategy Comparison
-- Portfolio Backtest
-- Single Asset Backtest
-
-### Metrics
-- Net Profit
-- ROI
-- CAGR
-- Win Rate
-- Profit Factor
-- Sharpe Ratio
-- Sortino Ratio
-- Maximum Drawdown
-- Average Trade
-- Largest Win
-- Largest Loss
-- Consecutive Wins
-- Consecutive Losses
-
----
-
-## Daily Excel Reporting
-Generate one workbook per day.
-- **Path:** `data/reports/YYYY-MM-DD.xlsx`
-
-### Worksheet 1: `Signals`
-- Time
-- Asset
-- Strategy
-- Signal
-- Price
-- Confidence
-- Timeframe
-
-### Worksheet 2: `Paper Trades`
-- Entry Time
-- Exit Time
-- Asset
-- Strategy
-- Entry
-- Exit
-- Quantity
-- PnL
-- PnL %
-
-### Worksheet 3: `Strategy Performance`
-- Strategy
-- Trades
-- Wins
-- Losses
-- Win Rate
-- Profit Factor
-- Drawdown
-- Sharpe Ratio
-
----
-
-## API Endpoints
-
-### Assets
-- `GET /api/assets`
-- `GET /api/assets/indexes`
-- `GET /api/assets/crypto`
-
-### Market Data
-- `GET /api/candles`
-- `GET /api/candles/latest`
-
-### Strategies
-- `GET /api/strategies`
-- `PUT /api/strategies/{id}/enable`
-- `PUT /api/strategies/{id}/disable`
-
-### Signals
-- `GET /api/signals`
-- `POST /api/signals/run`
-- `GET /api/signals/today`
-
-### Paper Trading
-- `GET /api/trades`
-- `GET /api/trades/open`
-- `GET /api/trades/closed`
-- `POST /api/trades/run`
-
-### Analytics
-- `GET /api/performance`
-- `GET /api/dashboard`
-- `GET /api/backtest`
-
----
-
-## Frontend Pages
-
-### Dashboard
-Show:
-- Today's Signals
-- Open Trades
-- Win Rate
-- Daily PnL
-- Top Performing Strategy
-- Recent Trades
-- Asset Heatmap
-
-### Signals
-Features:
-- Filter
-- Sort
-- Search
-- Export
-
-### Market Data
-Display:
-- Indexes
-- Stocks
-- Crypto
-- OHLC Data
-
-### Strategies
-Display:
-- Enabled Status
-- Performance
-- Ideal Timeframe
-- Supported Timeframes
-- Win Rate
-
-Allow:
-- Enable
-- Disable
-
-### Paper Trading
-Display:
-- Open Positions
-- Closed Positions
-- PnL Summary
-- Trade History
-
-### Backtesting
-Inputs:
-- Strategy
-- Asset
-- Date Range
-- Timeframe
-
-Outputs:
-- Equity Curve
-- Maximum Drawdown
-- Sharpe Ratio
-- PnL
-- Trade List
-
-### Charts
-Use **Recharts**. Support:
-- Candlestick
-- Equity Curve
-- PnL Curve
-- Drawdown Curve
-- Strategy Comparison
-- Win/Loss Distribution
-
----
-
-## Security
-Implement:
-- JWT Authentication
-- Role Based Access
-- Environment Variables
-- Secrets Management
-- Input Validation
-- Rate Limiting
-
-### Roles
-- `ADMIN`
-- `TRADER`
-- `VIEWER`
-
----
-
-## Logging
-Use **Loguru**. Log:
-- Job Start
-- Job Completion
-- Signal Creation
-- Trade Creation
-- Trade Closure
-- Exceptions
-- API Calls
-
----
-
-## Testing
-Create:
-- Unit Tests
-- Integration Tests
-- Backtesting Tests
-- API Tests
-- Strategy Tests
-- **Minimum Coverage:** `80%`
-
----
-
-## Docker
-Provide `docker-compose.yml` with services:
-- `frontend`
-- `backend`
-- `postgres`
-- `pgadmin`
-
----
-
-## Future Ready Features
-Design architecture so that future additions are easy:
-- **Real Broker Integration:** Zerodha Kite, Angel One, Upstox, Binance
-- **Notifications:** Telegram Alerts, Email Alerts, WhatsApp Notifications
-- **Advanced Intelligence:** AI Strategy Ranking, Portfolio Optimizer
-- **Scale:** Multi User Support, Cloud Deployment
-
----
-
-## Development Standards
-Use:
-- Clean Architecture
-- Repository Pattern
-- Dependency Injection
-- SOLID Principles
-- Type Safety
-- Linting
-- Formatting
-- Centralized Configuration
-- Reusable Components
-- Separation Of Concerns
-
-Generate the complete project skeleton, folder structure, database models, API contracts, strategy framework, scheduler framework, frontend screens, DTOs, services, repository classes, Docker configuration, and initial implementation with example strategies. The code should be production-ready, extensible, strongly typed, and suitable for long-term maintenance.
+## 8. REST API & Frontend Pages
+
+- **API Endpoints:**
+  - Config/Control: `GET /api/config`, `PATCH /api/config/kill-switch`
+  - Assets: `GET /api/assets`, `GET /api/assets/indexes`, `GET /api/assets/crypto`
+  - Market Data: `GET /api/candles`, `GET /api/candles/latest`
+  - Strategies: `GET /api/strategies`, `PUT /api/strategies/{id}/enable`, `PUT /api/strategies/{id}/disable`
+  - Signals: `GET /api/signals`, `POST /api/signals/run`, `GET /api/signals/today`
+  - Paper Trading: `GET /api/trades`, `GET /api/trades/open`, `GET /api/trades/closed`, `POST /api/trades/run`
+  - Analytics: `GET /api/performance`, `GET /api/dashboard`, `GET /api/backtest`
+- **Frontend Pages (`ui/`):** `Dashboard` (with Global Kill-Switch toggle & Asset Heatmap), `Signals`, `Market Data`, `Strategies`, `Paper Trading`, `Backtesting`.
+- **Recharts Visualizations:** `Candlestick`, `Equity Curve`, `PnL Curve`, `Drawdown Curve`, `Strategy Comparison`, `Win/Loss Distribution`.
+- **Security & Quality:** JWT Auth, RBAC (`ADMIN`, `TRADER`, `VIEWER`), Loguru logging, Pytest (`>=80%` coverage), and extensible `BaseBrokerAdapter` / `BaseNotifier` hooks.
