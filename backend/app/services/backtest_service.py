@@ -38,10 +38,12 @@ class BacktestService:
             ts = df.loc[i, 'timestamp'].isoformat()
             if qty > 0:
                 exit_px = None
-                if stop_loss_pct > 0 and l <= entry_px * (1 - stop_loss_pct / 100.0):
-                    exit_px = entry_px * (1 - stop_loss_pct / 100.0)
-                elif take_profit_pct > 0 and h >= entry_px * (1 + take_profit_pct / 100.0):
-                    exit_px = entry_px * (1 + take_profit_pct / 100.0)
+                sl_px = entry_px * (1 - stop_loss_pct / 100.0)
+                tp_px = entry_px * (1 + take_profit_pct / 100.0)
+                if stop_loss_pct > 0 and l <= sl_px:
+                    exit_px = min(o, sl_px)
+                elif take_profit_pct > 0 and h >= tp_px:
+                    exit_px = max(o, tp_px)
                 elif sig == -1:
                     exit_px = o * 0.9995
                 if exit_px is not None:

@@ -3,11 +3,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
-from app.models.strategy import Strategy
+from app.models.strategy import StrategyConfig as Strategy
 from app.repositories.market_repo import MarketRepository
-from app.repositories.strategy_repo import StrategyRepository
+
 from app.schemas.strategy import BacktestRequest, BacktestRead, StrategyCreate, StrategyRead
 from app.services.backtest_service import BacktestService
+from app.services.market_data_service import MarketDataService
 from app.services.strategy_runner import StrategyRunnerService
 from app.strategies.registry import STRATEGY_REGISTRY, get_strategy
 from shared.constants import CRYPTO_PAIRS, NSE_INDEXES
@@ -78,13 +79,17 @@ async def run_tournament(payload: DetailedBacktestReq, db: AsyncSession = Depend
     return results
 
 @router.get('/scanner')
-async def scan_market(market: str = 'NSE', timeframe: str = '15m', strategy_type: str = 'emac_atv_psar', db: AsyncSession = Depends(get_db)):
+async def scan_market(market: str = 'NSE', timeframe: str = '15m', strategy_type: str = 'emac_atv_psar', auto_sync: bool = True, db: AsyncSession = Depends(get_db)):
     m_repo = MarketRepository(db)
+    m_svc = MarketDataService(db)
     strat = get_strategy(strategy_type)
     syms = list(NSE_INDEXES.keys()) if market == 'NSE' else list(CRYPTO_PAIRS.keys())
     hits = []
     for sym in syms:
         candles = await m_repo.get_candles(sym, timeframe, limit=250)
+        if len(candles) < 30 and auto_sync:
+            await m_svc.sync_candles(sym, market, timeframe, '5d')
+            candles = await m_repo.get_candles(sym, timeframe, limit=250)
         if len(candles) < 30:
             hits.append({'symbol': sym, 'signal': 0, 'label': 'NO DATA', 'close': None})
             continue
