@@ -2,7 +2,7 @@ import math
 import numpy as np
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.backtest import BacktestRun
+from app.models.strategy import BacktestRun
 from app.repositories.market_repo import MarketRepository
 from app.strategies.registry import get_strategy
 
