@@ -77,6 +77,6 @@ class BacktestService:
 
     async def run_backtest(self, strategy_type: str, symbol: str, market: str, timeframe: str, initial_capital: float, params: dict | None = None, stop_loss_pct: float = 0.0, take_profit_pct: float = 0.0) -> BacktestRun:
         m = await self.simulate_metrics(strategy_type, symbol, market, timeframe, initial_capital, params=params, stop_loss_pct=stop_loss_pct, take_profit_pct=take_profit_pct)
-        run = BacktestRun(strategy_type=strategy_type, symbol=symbol, market=market, timeframe=timeframe, initial_capital=initial_capital, final_capital=m['final_capital'], total_return_pct=m['total_return_pct'], max_drawdown_pct=m['max_drawdown_pct'], total_trades=m['total_trades'])
+        run = BacktestRun(strategy_type=strategy_type, symbol=symbol, timeframe=timeframe, initial_capital=initial_capital, final_capital=m['final_capital'], total_return_pct=m['total_return_pct'], max_drawdown_pct=m['max_drawdown_pct'], win_rate_pct=m['win_rate_pct'], total_trades=m['total_trades'], metrics={'sharpe_ratio': m['sharpe_ratio'], 'profit_factor': m['profit_factor']})
         self.db.add(run); await self.db.commit(); await self.db.refresh(run)
         return run

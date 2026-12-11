@@ -10,7 +10,8 @@ from app.services.backtest_service import BacktestService
 from app.services.market_data_service import MarketDataService
 from app.services.strategy_runner import StrategyRunnerService
 from app.strategies.registry import STRATEGY_REGISTRY, get_strategy
-from app.api.market import get_symbols
+from shared.constants.crypto import SUPPORTED_CRYPTO_PAIRS
+from shared.constants.indexes import VALID_NSE_INDEXES
 
 router = APIRouter(prefix='/api/strategies', tags=['Strategies & Backtests'])
 
@@ -83,12 +84,12 @@ async def run_tournament(payload: DetailedBacktestReq, db: AsyncSession = Depend
 @router.get('/scanner')
 async def scan_market(market: str = 'NSE', timeframe: str = '15m', strategy_type: str = 'emac_atv_psar', auto_sync: bool = True, db: AsyncSession = Depends(get_db)):
     m_repo, m_svc, strat = MarketRepository(db), MarketDataService(db), get_strategy(strategy_type)
-    sym_map = await get_symbols(); syms = sym_map['nse_indexes'] if market == 'NSE' else sym_map['crypto_pairs']
+    syms = list(VALID_NSE_INDEXES.keys()) if market == 'NSE' else list(SUPPORTED_CRYPTO_PAIRS.keys())
     hits = []
     for sym in syms:
         candles = await m_repo.get_candles(sym, timeframe, limit=250)
         if len(candles) < 30 and auto_sync:
-            await m_svc.sync_candles(sym, market, timeframe, '5d')
+            await m_svc.sync_ohlcv(sym, market, timeframe, '5d')
             candles = await m_repo.get_candles(sym, timeframe, limit=250)
         if len(candles) < 30:
             hits.append({'symbol': sym, 'signal': 0, 'label': 'NO DATA', 'close': None}); continue
