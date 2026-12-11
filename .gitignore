@@ -13,3 +13,4 @@ data/reports/*.pdf
 data/reports/*.csv
 .pytest_cache/
 .coverage
+data/*.db
